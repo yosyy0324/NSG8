@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Gemini RPG V26 - Full Content</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@800&family=Share+Tech+Mono&display=swap');
+        :root { --orange: #ff8c00; --gold: #ffd700; --purple: #a335ee; --blue: #0070dd; --white: #ffffff; }
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'M PLUS Rounded 1c', sans-serif; color: white; touch-action: none; }
+        canvas { display: block; width: 100vw; height: 100vh; position: absolute; top: 0; z-index: 1; }
+        .screen { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; z-index: 100; padding: 20px; overflow-y: auto; }
+        .active { display: flex; }
+
+        /* メニュー背景: オレンジ */
+        #screen-menu { background: linear-gradient(180deg, var(--orange), #cc3300); }
+        .btn { width: 85%; max-width: 320px; padding: 15px; margin: 8px; font-size: 18px; border-radius: 12px; border: none; cursor: pointer; background: white; color: #333; font-weight: 900; box-shadow: 0 4px #ccc; }
+        .btn:active { transform: translateY(2px); box-shadow: none; }
+
+        /* 装備スロット */
+        .equip-box { display: flex; gap: 8px; margin: 15px 0; }
+        .slot { width: 100px; height: 100px; background: rgba(0,0,0,0.3); border: 2px solid #fff; border-radius: 15px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 10px; cursor: pointer; }
+        .slot b { font-size: 12px; margin-top: 5px; }
+
+        /* アイテム色 */
+        .rare-white { color: #fff; } .rare-blue { color: var(--blue); }
+        .rare-purple { color: var(--purple); } .rare-gold { color: var(--gold); }
+
+        /* ショップ */
+        .shop-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; max-width: 500px; }
+        .shop-btn { background: #222; color: white; border: 1px solid #444; padding: 8px; border-radius: 8px; font-size: 11px; height: 85px; font-family: inherit; }
+        .shop-btn:disabled { opacity: 0.3; }
+
+        #hud { position: absolute; top: 0; left: 0; width: 100%; padding: 15px; z-index: 50; pointer-events: none; display: none; background: rgba(0,0,0,0.4); }
+        .hp-text { font-family: 'Share Tech Mono', monospace; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div id="screen-auth" class="screen active" style="background:#111; justify-content:center;">
+        <h1 style="color:var(--orange);">GEMINI RPG V26</h1>
+        <input type="password" id="auth-input" maxlength="8" placeholder="8桁の数字" inputmode="numeric" style="width:240px; padding:15px; font-size:24px; text-align:center; border-radius:10px; border:none; margin-bottom:20px;">
+        <button class="btn" onclick="Auth.action('login')">ログイン</button>
+        <button class="btn" onclick="Auth.action('create')">新規データ作成</button>
+    </div>
+
+    <div id="screen-menu" class="screen">
+        <h1 style="margin-top:40px;">メインメニュー</h1>
+        <div id="hi-score">最高記録: 0 pts</div>
+        <div class="equip-box">
+            <div class="slot" onclick="UI.openEdit('head')">頭<b id="eq-head">なし</b></div>
+            <div class="slot" onclick="UI.openEdit('body')">胴<b id="eq-body">なし</b></div>
+            <div class="slot" onclick="UI.openEdit('legs')">脚<b id="eq-legs">なし</b></div>
+        </div>
+        <button class="btn" style="background:#333; color:white; font-size:24px; height:80px;" onclick="Core.start()">戦闘開始</button>
+    </div>
+
+    <div id="screen-edit" class="screen" style="background:#222;">
+        <h2 id="edit-title">装備変更</h2>
+        <div id="item-grid" style="display:grid; grid-template-columns:repeat(3,1fr); gap:10px; width:100%; max-width:400px; margin-bottom:20px;"></div>
+        <button class="btn" onclick="UI.show('screen-menu')">戻る</button>
+    </div>
+
+    <div id="screen-shop" class="screen" style="background:rgba(0,0,0,0.95);">
+        <h2 style="color:var(--gold);">強化ショップ</h2>
+        <div id="shop-money" style="font-size:24px; color:var(--gold); margin-bottom:10px;">¥ 0</div>
+        <div id="shop-grid" class="shop-grid"></div>
+        <button class="btn" style="background:var(--orange); color:white; margin-top:15px;" onclick="Core.nextStage()">次のWAVEへ</button>
+    </div>
+
+    <div id="hud">
+        <div style="display:flex; justify-content:space-between; font-size:18px;">
+            <span id="hud-money" style="color:var(--gold);">¥ 0</span>
+            <span id="hud-timer" style="font-size:32px; font-weight:bold;">30</span>
+            <span id="hud-score">0 pts</span>
+        </div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+/**
+ * データ定義：装備20種 & ショップ14種
+ */
+const GEAR_DB = {
+    // 頭(7種)
+    'h1':{t:'head', r:'white', n:'布のバンダナ', p:0.1}, 'h2':{t:'head', r:'white', n:'錆びた兜', p:0.15},
+    'h3':{t:'head', r:'blue', n:'鋼のメット', p:0.3}, 'h4':{t:'head', r:'blue', n:'狙撃の眼', p:0.4},
+    'h5':{t:'head', r:'purple', n:'魔導の帽子', p:0.7}, 'h6':{t:'head', r:'purple', n:'竜の角', p:0.9},
+    'h7':{t:'head', r:'gold', n:'神の冠', p:1.5},
+    // 胴(7種)
+    'b1':{t:'body', r:'white', n:'ボロの服', p:0.1}, 'b2':{t:'body', r:'white', n:'皮の胸当て', p:0.2},
+    'b3':{t:'body', r:'blue', n:'鉄の鎧', p:0.4}, 'b4':{t:'body', r:'blue', n:'強化スーツ', p:0.5},
+    'b5':{t:'body', r:'purple', n:'暗黒の鎧', p:0.8}, 'b6':{t:'body', r:'purple', n:'聖騎士の鎧', p:1.0},
+    'b7':{t:'body', r:'gold', n:'黄金の衣', p:1.8},
+    // 脚(6種)
+    'l1':{t:'legs', r:'white', n:'サンダル', f:0.1}, 'l2':{t:'legs', r:'white', n:'長靴', f:0.2},
+    'l3':{t:'legs', r:'blue', n:'軍用ブーツ', f:0.4}, 'l4':{t:'legs', r:'blue', n:'推進の靴', f:0.6},
+    'l5':{t:'legs', r:'purple', n:'幻影の足', f:1.0}, 'l6':{t:'legs', r:'gold', n:'神速の具足', f:2.0}
+};
+
+const SHOP_DB = [
+    {id:'p', n:'威力強化', c:100, s:1.4, a: g=>g.pow+=0.4}, {id:'f', n:'連射強化', c:100, s:1.4, a: g=>g.fire+=0.5},
+    {id:'sz', n:'弾拡大', c:150, s:1.6, a: g=>g.bSize+=0.15}, {id:'pi', n:'貫通弾', c:800, o:1},
+    {id:'db', n:'2連装', c:1200, o:1}, {id:'ri', n:'跳弾', c:1000, o:1},
+    {id:'cr', n:'会心率UP', c:500, s:1.8, a: g=>g.crit+=0.1}, {id:'sp', n:'移動速度', c:300, s:1.5, a: g=>g.pSpd+=1},
+    {id:'mg', n:'集金磁石', c:600, o:1}, {id:'ex', n:'経験値UP', c:700, o:1},
+    {id:'st', n:'停止弾', c:900, o:1}, {id:'bm', n:'追撃ビーム', c:1500, o:1},
+    {id:'gr', n:'重力場', c:1100, o:1}, {id:'sh', n:'シールド', c:2000, o:1}
+];
+
+// --- 認証 & セーブ ---
+const Auth = {
+    id: "", data: {hi:0, inv:['h1','b1','l1'], eq:{head:null, body:null, legs:null}},
+    action: (t) => {
+        const p = document.getElementById('auth-input').value; if(p.length!==8) return alert("8桁必要");
+        let all = JSON.parse(localStorage.getItem('RPG_V26_SAVES') || "{}");
+        if(t==='login'){ if(!all[p]) return alert("ID無"); Auth.id=p; Auth.data=all[p]; }
+        else { if(all[p]) return alert("既に使用済"); Auth.id=p; all[p]=Auth.data; }
+        Auth.save(); UI.toMenu();
+    },
+    save: () => { let all=JSON.parse(localStorage.getItem('RPG_V26_SAVES')||"{}"); all[Auth.id]=Auth.data; localStorage.setItem('RPG_V26_SAVES', JSON.stringify(all)); }
+};
+
+// --- UI ---
+const UI = {
+    show: (id) => { document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active')); document.getElementById(id).classList.add('active'); },
+    toMenu: () => {
+        UI.show('screen-menu'); document.getElementById('hud').style.display='none';
+        document.getElementById('hi-score').innerText = `最高記録: ${Math.floor(Auth.data.hi)}`;
+        ['head','body','legs'].forEach(p=>{ const id=Auth.data.eq[p]; const el=document.getElementById(`eq-${p}`); 
+            if(id){ el.innerText=GEAR_DB[id].n; el.className=`rare-${GEAR_DB[id].r}`; } else { el.innerText="なし"; el.className=""; }
+        });
+    },
+    openEdit: (part) => {
+        UI.show('screen-edit'); const grid=document.getElementById('item-grid'); grid.innerHTML='';
+        Auth.data.inv.filter(id=>GEAR_DB[id].t===part).forEach(id=>{
+            const d=GEAR_DB[id]; const el=document.createElement('div'); el.className='slot';
+            el.innerHTML=`<b class="rare-${d.r}">${d.n}</b>`;
+            el.onclick=()=>{ Auth.data.eq[part]=id; Auth.save(); UI.toMenu(); };
+            grid.appendChild(el);
+        });
+    }
+};
+
+// --- エンジン ---
+const Core = {
+    cvs: document.getElementById('gameCanvas'), ctx: document.getElementById('gameCanvas').getContext('2d'),
+    state: 'menu', p:{x:0, y:0, w:50, h:50}, g: {},
+    start: () => {
+        UI.show('empty'); document.getElementById('hud').style.display='block';
+        Core.cvs.width=window.innerWidth; Core.cvs.height=window.innerHeight;
+        const h=GEAR_DB[Auth.data.eq.head]||{}, b=GEAR_DB[Auth.data.eq.body]||{}, l=GEAR_DB[Auth.data.eq.legs]||{};
+        Core.g = {
+            mon:0, score:0, time:30, total:0, pow:1+(h.p||0)+(b.p||0), fire:2.5+(l.f||0), bSize:1,
+            bullets:[], enemies:[], spTimer:0, shTimer:0, bossM:false, bHp:0, bMax:200,
+            shop: SHOP_DB.map(s=>({...s, cnt:0, cur:s.c, buy:false}))
+        };
+        Core.p.x=window.innerWidth/2-25; Core.p.y=window.innerHeight-150;
+        Core.state='battle'; Core.last=performance.now(); requestAnimationFrame(Core.loop);
+    },
+    loop: (t) => { if(Core.state!=='battle') return; const dt=Math.min((t-Core.last)/1000, 0.1); Core.last=t; Core.update(dt); Core.draw(); requestAnimationFrame(Core.loop); },
+    update: (dt) => {
+        const g=Core.g; g.time-=dt; g.total+=dt;
+        if(g.time<=0) return g.bossM?Core.over():Core.openShop();
+        
+        // 成長ロジック (再定義通り)
+        const hpM = 1 + (0.1 * Math.floor(g.total/20));
+        const spInc = Math.min(3, 1 + (Math.floor(g.total/15)*0.05));
+        const eSpd = (window.innerHeight-150)/8 * spInc;
+        const sAcc = Math.floor(g.total/10)*0.025;
+        const minS=Math.max(0.8, 1.8-sAcc), maxS=Math.max(1.5, 2.5-sAcc);
+
+        g.spTimer-=dt;
+        if(g.spTimer<=0 && !g.bossM){
+            g.spTimer = minS + Math.random()*(maxS-minS);
+            const hp = (1 + Math.random()*3) * hpM;
+            g.enemies.push({x:Math.random()*(window.innerWidth-50), y:-50, w:50, h:50, hp:hp, max:hp, s:eSpd});
+        }
+        if(!g.bossM && Math.floor(g.total)%120===0 && g.total>1){ g.bossM=true; g.bHp=g.bMax; g.enemies=[]; g.time=40; }
+
+        g.shTimer+=dt;
+        if(g.shTimer>=1/g.fire){
+            g.shTimer=0; const sz=10*g.bSize;
+            g.bullets.push({x:Core.p.x+20, y:Core.p.y, w:sz, h:sz*2, vy:-900, p:g.pow});
+        }
+
+        g.enemies.forEach((e,i)=>{
+            e.y += e.s*dt; if(e.y > window.innerHeight-130) Core.over();
+            g.bullets.forEach((b,bi)=>{
+                if(Core.hit(e,b)){ e.hp-=b.p; if(!g.g.shop.find(s=>s.id==='pi').buy) g.bullets.splice(bi,1); }
+            });
+            if(e.hp<=0){ g.mon+=Math.floor(e.max*15); g.score+=100; g.enemies.splice(i,1); Core.drop(); }
+        });
+        if(g.bossM){
+            g.bullets.forEach((b,bi)=>{ if(Core.hit({x:window.innerWidth/2-60,y:50,w:120,h:120},b)){ g.bHp-=b.p; g.bullets.splice(bi,1); }});
+            if(g.bHp<=0){ g.bossM=false; g.mon+=1000; g.bMax+=100; Core.openShop(); }
+        }
+        g.bullets.forEach((b,i)=>{ b.y+=b.vy*dt; if(b.y<-100) g.bullets.splice(i,1); });
+        document.getElementById('hud-money').innerText=`¥ ${Math.floor(g.mon)}`;
+        document.getElementById('hud-timer').innerText=Math.ceil(g.time);
+        document.getElementById('hud-score').innerText=`${g.score} pts`;
+    },
+    draw: () => {
+        const c=Core.ctx; const g=Core.g; c.fillStyle='#050510'; c.fillRect(0,0,Core.cvs.width, Core.cvs.height);
+        c.fillStyle='#0af'; c.fillRect(Core.p.x, Core.p.y, Core.p.w, Core.p.h);
+        g.enemies.forEach(e=>{
+            c.fillStyle='#f33'; c.fillRect(e.x, e.y, e.w, e.h);
+            c.fillStyle='#fff'; c.font='bold 18px "Share Tech Mono"'; c.textAlign='center';
+            c.fillText(Math.ceil(e.hp), e.x+e.w/2, e.y+e.h/2+7);
+        });
+        if(g.bossM){ c.fillStyle='#f0f'; c.fillRect(window.innerWidth/2-60,50,120,120); c.fillStyle='#fff'; c.fillText(Math.ceil(g.bHp), window.innerWidth/2, 120); }
+        c.fillStyle='#fff'; g.bullets.forEach(b=>c.fillRect(b.x, b.y, b.w, b.h));
+        c.strokeStyle='#ff0'; c.lineWidth=3; c.beginPath(); c.moveTo(0,window.innerHeight-130); c.lineTo(window.innerWidth,window.innerHeight-130); c.stroke();
+    },
+    hit: (a,b)=>a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y,
+    drop: () => {
+        if(Math.random() > 0.01) return; // 1%のドロップ判定
+        const r = Math.random() * 100;
+        let rare = 'white'; if(r<5) rare='gold'; else if(r<20) rare='purple'; else if(r<50) rare='blue';
+        const possible = Object.keys(GEAR_DB).filter(k=>GEAR_DB[k].r === rare);
+        const id = possible[Math.floor(Math.random()*possible.length)];
+        if(!Auth.data.inv.includes(id)){ Auth.data.inv.push(id); Auth.save(); alert("入手！: " + GEAR_DB[id].n); }
+    },
+    openShop: () => {
+        Core.state='shop'; UI.show('screen-shop');
+        document.getElementById('shop-money').innerText=`¥ ${Math.floor(Core.g.mon)}`;
+        const grid=document.getElementById('shop-grid'); grid.innerHTML='';
+        Core.g.shop.forEach(s=>{
+            const b=document.createElement('button'); b.className='shop-btn';
+            b.innerHTML=`${s.n}<br>¥${Math.ceil(s.cur)} ${s.buy?"(済)":""}`;
+            if(s.buy) b.disabled=true;
+            b.onclick=()=>{ if(Core.g.mon>=s.cur){ Core.g.mon-=s.cur; s.a?s.a(Core.g):0; if(s.o) s.buy=true; else s.cur*=s.s; Core.openShop(); } };
+            grid.appendChild(b);
+        });
+    },
+    nextStage: () => { UI.show('empty'); Core.state='battle'; Core.g.time=30; Core.last=performance.now(); requestAnimationFrame(Core.loop); },
+    over: () => { if(Core.g.score>Auth.data.hi){Auth.data.hi=Core.g.score; Auth.save();} alert("GAME OVER"); UI.toMenu(); }
+};
+
+window.addEventListener('mousemove', e=>Core.p.x=e.clientX-25);
+window.addEventListener('touchmove', e=>{e.preventDefault(); Core.p.x=e.touches[0].clientX-25;}, {passive:false});
+</script>
+</body>
+</html>
